@@ -6,6 +6,8 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Self-contained server in .next/standalone for the Docker image (Coolify). Vercel ignores it.
+  output: 'standalone',
   // Pin the workspace root. Turbopack otherwise walks up looking for a lockfile and
   // can settle on an unrelated one outside the repository.
   turbopack: { root: projectRoot },
