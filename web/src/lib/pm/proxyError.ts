@@ -18,7 +18,11 @@ export function proxyError(error: unknown): ProxyErrorResponse {
   // Checked before the Process Manager branch below: a SCIM key the directory refuses
   // is a wrong key, not a dead session, and signing the operator out over one would
   // lose the plan they were part-way through building.
-  if (isScimError(error)) return { status: 400, body: { error: error.message } };
+  // The directory's status rides along so a refused user write gets it in its results row
+  // (W10). It is never a reason to sign out.
+  if (isScimError(error)) {
+    return { status: 400, body: { error: error.message, ...(error.status !== null ? { status: error.status } : {}) } };
+  }
 
   if (isPmError(error)) {
     // A 401, a redirect to the sign-in page, or that page itself (R12) means our token

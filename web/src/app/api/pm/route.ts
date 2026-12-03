@@ -54,6 +54,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     baseUrl: session.baseUrl,
     tenant: session.tenant,
     token: session.token,
+    operator: session.username,
     fetch,
   };
 

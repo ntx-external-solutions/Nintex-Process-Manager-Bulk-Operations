@@ -18,6 +18,46 @@ Don't run anything against the tenant yourself.
 
 ---
 
+## W10. Bulk User Status: enable or disable users through SCIM
+
+Status: Ready
+
+Asked for by JB directly (3 Dec), not from a live round. A new area of the app: enable or disable
+users with switches in the user list, or from a CSV of `username,status` where status is `true` or
+`false`, with a template to download.
+
+Decided with JB:
+
+- SCIM lives at `https://api.promapp.com/api/scim/` for every site. The operator's SCIM API key is
+  the bearer token. List with `GET /users`, write with `PUT /users/{id}`.
+- **The PUT replaces the user. Anything left out of the body is cleared, roles included.** So each
+  write reads the user, changes only `active`, and sends the rest back as read.
+- Nothing tells us which tenant a key belongs to. The page shows the directory and makes the operator
+  confirm it before planning anything.
+- Keep the Process Manager sign-in in front of it.
+- Never disable the operator's own account. Show the whole plan and confirm before writing. Skip
+  users already in the requested state, and unknown or ambiguous usernames, with a reason.
+- Only `active` changes for now. Roles and the rest are out of scope.
+- Toggles stage changes, then preview and apply together (not a write per click). May change later.
+
+### Not measured, for Cowork
+
+- Whether `GET /users/{id}` returns roles in the shape the PUT takes back. The write sends the read
+  as is (including `id`, `schemas` and `meta`) and compares a second read with the first. If the
+  round trip loses anything, the row is `Unverified` and names the attribute.
+- Whether the PUT accepts `meta` in the body. RFC 7644 says the server ignores read-only attributes.
+  If Process Manager refuses it, drop `meta` from the body in `setUserActive`.
+- Whether the sign-in username always equals the SCIM `userName`. The own-account guard depends on it.
+- What enabling a user does when the site has no licence left.
+
+### Live test (R17, Cowork)
+
+On the demo tenant, with a `ZZ` test user that has at least two roles and a timezone: capture its
+SCIM read, disable it from the list, enable it from a CSV, and compare each read with the first.
+Pass: only `active` differs, both rows `Success`, and the operator's own row can't be switched off.
+
+---
+
 ## F8. Delete in link order, break link cycles, and retry refused deletes
 
 Status: Done (ceda316). Live test R16 not yet run.

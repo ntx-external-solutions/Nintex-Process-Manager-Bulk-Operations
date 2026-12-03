@@ -204,3 +204,193 @@ export function indexUsersByLogon(users: readonly DirectoryUser[]): Map<string, 
 
   return byLogon;
 }
+
+// ------------------------------------------------------------ enabling and disabling
+
+/** A SCIM user exactly as the directory returned it. Sent back as read, bar `active`. */
+export type ScimResource = Record<string, unknown>;
+
+interface ScimCall {
+  baseUrl: string;
+  apiKey: string;
+  fetch: typeof fetch;
+}
+
+/**
+ * The directory's own reason, from a SCIM error body (`detail`) or anything else it sent,
+ * so a refusal reads in the tenant's words in the results file.
+ */
+function scimReason(text: string): string {
+  try {
+    const body = JSON.parse(text) as Record<string, unknown>;
+    for (const key of ['detail', 'message', 'Message', 'error']) {
+      const value = body[key];
+      if (typeof value === 'string' && value.trim() !== '') return value.trim();
+    }
+  } catch {
+    // Not JSON: fall through to the raw text.
+  }
+  return text.trim().slice(0, 300);
+}
+
+async function scimRequest(
+  call: ScimCall,
+  method: 'GET' | 'PUT',
+  userId: number,
+  body?: ScimResource,
+): Promise<ScimResource> {
+  const url = `${call.baseUrl}/api/scim/users/${userId}`;
+  let response: Response;
+  try {
+    response = await call.fetch(url, {
+      method,
+      headers: {
+        Accept: 'application/scim+json, application/json',
+        Authorization: `Bearer ${call.apiKey}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch (cause) {
+    throw new ScimError(`Could not reach the user directory: ${(cause as Error).message}`);
+  }
+
+  const text = await response.text().catch(() => '');
+  if (response.status === 401) {
+    throw new ScimError('The user directory rejected that SCIM API key. Check it in Process Manager under Admin.', 401);
+  }
+  if (response.status === 404) {
+    throw new ScimError(`The directory this key reads has no user ${userId}.`, 404);
+  }
+  if (!response.ok) {
+    const reason = scimReason(text);
+    const what = method === 'GET' ? 'read' : 'update';
+    throw new ScimError(
+      `The user directory refused the ${what} of user ${userId} (HTTP ${response.status})${reason ? `: ${reason}` : '.'}`,
+      response.status,
+    );
+  }
+
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed as ScimResource;
+  } catch {
+    throw new ScimError(`The user directory's answer for user ${userId} was not a user.`);
+  }
+}
+
+export function getScimUser(call: ScimCall, userId: number): Promise<ScimResource> {
+  return scimRequest(call, 'GET', userId);
+}
+
+/**
+ * Attributes compared before and after a status change. `meta` is the server's own
+ * bookkeeping (lastModified moves on every write), and `active` is the one we changed.
+ */
+const IGNORED_IN_COMPARISON = new Set(['meta', 'active']);
+
+/**
+ * One value in a form that compares equal however the server orders things. Roles and
+ * emails come back as lists whose order nobody promised, so a list is compared as a set
+ * of its members; key order in an object never matters.
+ */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).sort().join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** Top-level attributes, other than `active` and `meta`, that differ between two reads. */
+export function changedAttributes(before: ScimResource, after: ScimResource): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys]
+    .filter((key) => !IGNORED_IN_COMPARISON.has(key))
+    .filter((key) => canonical(before[key]) !== canonical(after[key]))
+    .sort();
+}
+
+function activeOf(user: ScimResource): boolean {
+  // Absent means active, as in the directory read above.
+  return user['active'] !== false;
+}
+
+export type SetActiveOutcome =
+  /** Written, and the read back shows the new status with nothing else changed. */
+  | 'changed'
+  /** Already in the requested state when read, so nothing was sent. */
+  | 'unchanged'
+  /** The operator's own account, which this app never disables. Nothing was sent. */
+  | 'self'
+  /** The write was accepted, and the read back still shows the old status. */
+  | 'not-applied'
+  /** The write was accepted, and the read back could not be made. */
+  | 'unverified';
+
+export interface SetActiveResult {
+  userId: number;
+  logon: string;
+  outcome: SetActiveOutcome;
+  /** As read before the write. */
+  before: boolean;
+  /** As read after the write, or `before` when nothing was sent, or null when unread. */
+  after: boolean | null;
+  /** Attributes other than `active` that changed across the write. Should always be empty. */
+  drifted: string[];
+  /** Why the read back failed, when it did. */
+  readBackError: string | null;
+}
+
+/**
+ * Enable or disable one user: read, change `active`, write the whole user back, read again.
+ *
+ * Process Manager's SCIM PUT replaces the user. An attribute missing from the body is
+ * cleared, roles included (confirmed by JB, W10), so the body is the user exactly as the
+ * directory just returned it with only `active` changed. Nothing is built from the
+ * browser's copy, which could be minutes old.
+ *
+ * The read afterwards is the check that the replace kept everything else. Any attribute
+ * that differs is returned in `drifted`, so the row says which and someone can put it
+ * back, rather than a wiped role list going unnoticed.
+ *
+ * The operator's own account is never disabled. The page will not plan it, and this
+ * refuses it again here, where the session's username is known for certain.
+ */
+export async function setUserActive(
+  call: ScimCall,
+  userId: number,
+  active: boolean,
+  operatorLogon: string,
+): Promise<SetActiveResult> {
+  const before = await getScimUser(call, userId);
+  const logon = typeof before['userName'] === 'string' ? before['userName'].trim() : '';
+  const was = activeOf(before);
+  const base = { userId, logon, before: was, drifted: [] as string[], readBackError: null };
+
+  if (!active && operatorLogon.trim() !== '' && logon.toLowerCase() === operatorLogon.trim().toLowerCase()) {
+    return { ...base, outcome: 'self', after: was };
+  }
+  if (was === active) return { ...base, outcome: 'unchanged', after: was };
+
+  await scimRequest(call, 'PUT', userId, { ...before, active });
+
+  let after: ScimResource;
+  try {
+    after = await getScimUser(call, userId);
+  } catch (error) {
+    return { ...base, outcome: 'unverified', after: null, readBackError: (error as Error).message };
+  }
+  const now = activeOf(after);
+  return {
+    ...base,
+    outcome: now === active ? 'changed' : 'not-applied',
+    after: now,
+    drifted: changedAttributes(before, after),
+  };
+}

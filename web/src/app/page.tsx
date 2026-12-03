@@ -9,7 +9,7 @@
  */
 
 import { Button } from '@exp-textura/react';
-import { Archive, Delete, Documents, FolderOpen, ScrewdriverWrench, Undo, Users } from '@exp-textura/icons';
+import { Archive, Delete, Documents, FolderOpen, ScrewdriverWrench, Undo, User, Users } from '@exp-textura/icons';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 
@@ -57,6 +57,16 @@ const OPERATIONS: readonly OperationTile[] = [
     summary: 'Upload a CSV of owners and experts, check it, then apply.',
     icon: <Users />,
     href: '/ownership',
+  },
+];
+
+/** Users are their own area (W10): a SCIM key, not the sign-in, decides whose users change. */
+const USER_OPERATIONS: readonly OperationTile[] = [
+  {
+    title: 'Bulk User Status',
+    summary: 'Enable or disable users, with switches in the user list or from a CSV of usernames and true or false.',
+    icon: <User />,
+    href: '/users',
   },
 ];
 
@@ -140,7 +150,7 @@ export default function Home() {
     <AppShell
       title={SITE_TITLE}
       meta={<SignedInAs username={session.username} tenant={session.tenant} />}
-      description="Archive, delete, move and update ownership across many processes at once, and archive documents."
+      description="Archive, delete, move and update ownership across many processes at once, manage documents, and enable or disable users."
       actions={
         <Button buttonType="secondary" onClick={() => void signOut()} isLoading={signingOut}>
           Sign out
@@ -150,6 +160,8 @@ export default function Home() {
       <Tiles operations={OPERATIONS} />
       <h2>Documents</h2>
       <Tiles operations={DOCUMENT_OPERATIONS} />
+      <h2>Users</h2>
+      <Tiles operations={USER_OPERATIONS} />
 
       <div className="panel">
         <h2>Every operation works the same way</h2>

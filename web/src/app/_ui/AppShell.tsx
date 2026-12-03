@@ -7,7 +7,7 @@
  */
 
 import { ActionHeader, Badge, Breadcrumbs, Header, MainNav, PageLayout } from '@exp-textura/react';
-import { Archive, ArchiveBoxSolid, Delete, Documents, DocumentsSolid, FolderOpen, Home, HomeSolid, ScrewdriverWrench, Undo, Users } from '@exp-textura/icons';
+import { Archive, ArchiveBoxSolid, Delete, Documents, DocumentsSolid, FolderOpen, Home, HomeSolid, ScrewdriverWrench, Undo, User, Users } from '@exp-textura/icons';
 import { NintexLogo, NintexLogoSquare } from '@exp-textura/icons/brand';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -159,6 +159,10 @@ function Sidebar() {
         </MainNav.Item>
         <MainNav.Item asChild isCurrent={isSection('/documents/repair')} icon={<ScrewdriverWrench />}>
           <Link href="/documents/repair">Repair document references</Link>
+        </MainNav.Item>
+        <MainNav.Divider />
+        <MainNav.Item asChild isCurrent={isSection('/users')} icon={<User />}>
+          <Link href="/users">Bulk User Status</Link>
         </MainNav.Item>
       </MainNav.Content>
     </MainNav>

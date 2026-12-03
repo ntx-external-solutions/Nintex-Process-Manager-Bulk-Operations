@@ -59,7 +59,7 @@ import {
 } from './documents.ts';
 import { ARCHIVED_BATCH_SIZE, checkDependencies, readActiveModel, readArchivedModels } from './dependencies.ts';
 import { getOwnership, setOwnership, type UserRef } from './ownership.ts';
-import { listDirectoryUsers, scimBaseUrl } from './scim.ts';
+import { listDirectoryUsers, scimBaseUrl, ScimError, setUserActive } from './scim.ts';
 import type { ProcessJson, ProcessRevisionStateId } from './types.ts';
 
 export type Operation =
@@ -103,6 +103,12 @@ export type Operation =
    * is the operator's, entered per run, and used for this one call only: never stored.
    */
   | { op: 'users.directory'; scimApiKey: string }
+  /**
+   * Enable or disable one user, by SCIM id: a read-modify-write on the server, so every
+   * other attribute goes back as the directory holds it (a SCIM PUT clears anything
+   * left out). The key is sent with each call and kept nowhere.
+   */
+  | { op: 'user.setActive'; scimApiKey: string; userId: number; active: boolean }
   /** `CheckProcessDependencies` for one process, body as sent (null for none). */
   | { op: 'process.dependencies'; processUniqueId: string }
   /** One process's whole model, or that it is archived. Bulk Delete walks models in the browser. */
@@ -192,6 +198,7 @@ export const OPERATION_NAMES: readonly OperationName[] = [
   'process.archive',
   'process.publishNow',
   'users.directory',
+  'user.setActive',
   'process.ownership',
   'process.setOwnership',
   'process.dependencies',
@@ -238,6 +245,9 @@ export const WRITE_OPERATIONS: readonly OperationName[] = [
   // W9: the only write that takes a target as well as an id. Both are numbers; the name,
   // reference and associations it saves come from the tenant, never from the browser.
   'document.move',
+  // W10: enable or disable one user. A SCIM write, so it is keyed by the operator's SCIM
+  // key rather than the session; the session still has to be live to reach it.
+  'user.setActive',
 ];
 
 /**
@@ -313,6 +323,17 @@ export async function execute(ctx: PmContext, operation: Operation): Promise<unk
         apiKey: operation.scimApiKey,
         fetch: ctx.fetch,
       });
+
+    case 'user.setActive':
+      // Without the operator's username the "never disable yourself" check cannot run,
+      // so the write is refused rather than sent unchecked.
+      if (!ctx.operator) throw new ScimError('This session does not say who is signed in, so no user status was changed.');
+      return setUserActive(
+        { baseUrl: scimBaseUrl(process.env['SCIM_BASE_URL']), apiKey: operation.scimApiKey, fetch: ctx.fetch },
+        operation.userId,
+        operation.active,
+        ctx.operator,
+      );
 
     case 'process.ownership':
       return getOwnership(ctx, operation.processUniqueId);
@@ -567,6 +588,25 @@ export function parseOperation(input: unknown): ParseResult {
         return { ok: false, error: `${op}: "scimApiKey" is required, and nothing else.` };
       }
       return { ok: true, operation: { op, scimApiKey: scimApiKey.trim() } };
+    }
+
+    case 'user.setActive': {
+      // One user per call, like every other write: no list, and nothing riding along.
+      const allowed = ['op', 'scimApiKey', 'userId', 'active'];
+      const extra = Object.keys(body).filter((key) => !allowed.includes(key));
+      const scimApiKey = requiredString(body['scimApiKey']);
+      const userId = body['userId'];
+      const active = body['active'];
+      if (extra.length > 0 || !scimApiKey || scimApiKey.length > MAX_KEY_LENGTH) {
+        return { ok: false, error: `${op}: "scimApiKey", "userId" and "active" are required, and nothing else.` };
+      }
+      if (typeof userId !== 'number' || !Number.isInteger(userId) || userId <= 0) {
+        return { ok: false, error: `${op}: "userId" must be exactly one positive integer.` };
+      }
+      if (typeof active !== 'boolean') {
+        return { ok: false, error: `${op}: "active" must be true or false.` };
+      }
+      return { ok: true, operation: { op, scimApiKey: scimApiKey.trim(), userId, active } };
     }
 
     case 'process.dependencies':

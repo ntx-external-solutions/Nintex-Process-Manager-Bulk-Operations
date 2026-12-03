@@ -192,8 +192,13 @@ const modelOf = (u) => {
 };
 
 const scimUsers = [
-  { id: '101', userName: 'ann@example.com', displayName: 'Ann Owner', active: true },
+  { id: '101', userName: 'ann@example.com', displayName: 'Ann Owner', active: true, roles: [{ display: 'Process Owner' }] },
   { id: '102', userName: 'bob@example.com', name: { givenName: 'Bob', familyName: 'Expert' }, active: true },
+  // For Bulk User Status (W10): the operator's own account, an inactive user, and one whose
+  // PUT the directory refuses, as a tenant out of licences might.
+  { id: '103', userName: 'op', displayName: 'The Operator', active: true },
+  { id: '104', userName: 'ivy@example.com', displayName: 'Ivy Inactive', active: false, timezone: 'UTC', roles: [{ display: 'Account Manager' }] },
+  { id: '105', userName: 'rex@example.com', displayName: 'Rex Refused', active: false },
 ];
 
 const item = (uniqueId, title, itemType, n) => ({
@@ -249,11 +254,24 @@ http.createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer scim-key') return send(res, 401, { detail: 'bad key' });
     return send(res, 200, { Resources: scimUsers, totalResults: scimUsers.length });
   }
+  // One user, read or replaced. A PUT replaces the whole user, as Process Manager's does,
+  // so a body that left out roles would lose them here too.
+  const scimOne = p.match(/^\/api\/scim\/users\/(\d+)$/);
+  if (scimOne) {
+    if (req.headers.authorization !== 'Bearer scim-key') return send(res, 401, { detail: 'bad key' });
+    const at = scimUsers.findIndex((u) => u.id === scimOne[1]);
+    if (at < 0) return send(res, 404, { detail: 'User not found' });
+    if (req.method === 'PUT') {
+      if (scimOne[1] === '105') return send(res, 400, { detail: 'No licences are available.' });
+      scimUsers[at] = { ...JSON.parse(body), id: scimOne[1] };
+    }
+    return send(res, 200, { ...scimUsers[at], meta: { resourceType: 'User' } });
+  }
   if (expired && REDIRECTING.some((r) => r.test(p))) {
     res.writeHead(302, { location: '/tenant/Account/Login' });
     return res.end();
   }
-  if (expired === 'all' && p !== '/api/scim/users') return send(res, 401, { message: 'no' });
+  if (expired === 'all' && !p.startsWith('/api/scim/users')) return send(res, 401, { message: 'no' });
   if (req.headers.authorization !== 'Bearer tok') return send(res, 401, { message: 'no' });
 
   if (p === '/Process/View/GetChildProcessGroupTreeItems') {
