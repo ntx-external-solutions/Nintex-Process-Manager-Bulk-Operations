@@ -17,7 +17,7 @@ import type { MoveGateway } from '../move/run.ts';
 import type { OwnershipGateway } from '../ownership/run.ts';
 import type { OwnershipRead, SetOwnershipResult } from '../pm/ownership.ts';
 import type { ActiveRead } from '../pm/dependencies.ts';
-import type { DirectoryUser } from '../pm/scim.ts';
+import type { DirectoryUser, SetActiveResult } from '../pm/scim.ts';
 import type { GroupViewerCount, MovableNodeType } from '../pm/groups.ts';
 import type { TreeItem, ValidateActionResponse } from '../pm/types.ts';
 import type { PlanGateway } from '../plan/load.ts';
@@ -185,6 +185,20 @@ export function browserOwnershipGateway(): OwnershipGateway & {
     ownership: (processUniqueId) => callPm<OwnershipRead>({ op: 'process.ownership', processUniqueId }),
     processesList: (page, listType) => callPm<ProcessListPage>({ op: 'processes.list', page, listType }),
     directory: (scimApiKey) => callPm<DirectoryUser[]>({ op: 'users.directory', scimApiKey }),
+  };
+}
+
+/**
+ * Bulk User Status (W10): the directory, and enabling or disabling one user per call. The
+ * SCIM key is the page's, held in memory while the page is open and sent with each call.
+ */
+export function browserUserStatusGateway(scimApiKey: string): {
+  directory(): Promise<DirectoryUser[]>;
+  setActive(userId: number, active: boolean): Promise<SetActiveResult>;
+} {
+  return {
+    directory: () => callPm<DirectoryUser[]>({ op: 'users.directory', scimApiKey }),
+    setActive: (userId, active) => callPm<SetActiveResult>({ op: 'user.setActive', scimApiKey, userId, active }),
   };
 }
 

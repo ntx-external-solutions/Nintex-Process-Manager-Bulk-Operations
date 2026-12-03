@@ -21,6 +21,7 @@ node dev/drive-archive.mjs
 node dev/drive-archive-ids.mjs    # Archive by tree and CSV together: plan, run, rows, cleanup offer (W7)
 node dev/drive-move.mjs
 node dev/drive-ownership.mjs   # SCIM key: scim-key
+node dev/drive-users.mjs       # Bulk User Status: switches then a CSV, each PUT the whole user as read (W10). SCIM key: scim-key
 node dev/drive-expired.mjs     # the session dies between preview and run (R12)
 node dev/drive-delete.mjs      # a Bulk Delete dry run: plans, writes nothing
 node dev/drive-delete-run.mjs  # a real Bulk Delete: hold, remove, delete, put back, clean up

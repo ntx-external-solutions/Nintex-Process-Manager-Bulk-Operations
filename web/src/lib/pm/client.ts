@@ -14,6 +14,11 @@ export interface PmContext {
   /** OAuth bearer token from /oauth2/token. */
   token: string;
   /**
+   * The signed-in username, from the session. Only `user.setActive` reads it, to refuse
+   * disabling the operator's own account (W10).
+   */
+  operator?: string | undefined;
+  /**
    * ASP.NET antiforgery token.
    *
    * Confirmed **not required** for bearer-authenticated calls, reads or writes — the

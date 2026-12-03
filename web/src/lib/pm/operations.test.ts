@@ -96,7 +96,8 @@ test('there is no way to name a URL', () => {
 test('the only writes are archive, publish, group delete, move, ownership, the delete run\'s five, and the document archive, delete, restore and move', () => {
   // Adding a write has to be a decision made here, not a side effect of a new case. The
   // delete run's writes arrived with the unwind (W5 phase 7), not before; the rename with
-  // F5; the document archive with W8a; the document delete and restore with W8b; the document move with W9.
+  // F5; the document archive with W8a; the document delete and restore with W8b; the document move with W9;
+  // enabling and disabling a user with W10.
   assert.deepEqual([...WRITE_OPERATIONS].sort(), [
     'document.move',
     'documents.archive',
@@ -112,6 +113,7 @@ test('the only writes are archive, publish, group delete, move, ownership, the d
     'process.restore',
     'process.save',
     'process.setOwnership',
+    'user.setActive',
   ]);
 });
 
@@ -228,6 +230,39 @@ test('the directory read takes the SCIM key and nothing else', () => {
   assert.equal(parseOperation({ op: 'users.directory' }).ok, false);
   assert.equal(parseOperation({ op: 'users.directory', scimApiKey: 'key', baseUrl: 'https://evil.example' }).ok, false);
   assert.equal(parseOperation({ op: 'process.ownership', processUniqueId: 'not-a-guid' }).ok, false);
+});
+
+test('a user status write names one user by id, a boolean status and the key, and nothing else', () => {
+  const ok = { op: 'user.setActive', scimApiKey: 'key', userId: 1054, active: false };
+  const parsed = parseOperation(ok);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.ok && parsed.operation, ok);
+  const refused = (change: Record<string, unknown>) => parseOperation({ ...ok, ...change }).ok;
+  assert.equal(refused({ scimApiKey: ' ' }), false);
+  assert.equal(refused({ userId: '1054' }), false, 'a string id');
+  assert.equal(refused({ userId: [1054, 1055] }), false, 'a list');
+  assert.equal(refused({ userId: 0 }), false);
+  assert.equal(refused({ userId: 1.5 }), false);
+  assert.equal(refused({ active: 'false' }), false, 'status is a boolean, not a word');
+  assert.equal(refused({ active: undefined }), false);
+  assert.equal(refused({ roles: [] }), false, 'nothing else about the user rides along');
+  assert.equal(refused({ baseUrl: 'https://evil.example' }), false);
+});
+
+test('a user status write is refused when the session does not say who is signed in', async () => {
+  const h = harness([{ id: '7', userName: 'a@example.com', active: true }]);
+  await assert.rejects(
+    execute(h.ctx, { op: 'user.setActive', scimApiKey: 'key', userId: 7, active: false }),
+    (error: Error) => error.name === 'ScimError' && /who is signed in/.test(error.message),
+  );
+  assert.equal(h.calls.length, 0, 'nothing was read or written');
+});
+
+test('a user status write goes to the SCIM host with the key, and refuses the operator\'s own account', async () => {
+  const h = harness([{ id: '7', userName: 'Op@Example.com', active: true }]);
+  const result = await execute({ ...h.ctx, operator: 'op@example.com' }, { op: 'user.setActive', scimApiKey: 'key', userId: 7, active: false });
+  assert.equal((result as { outcome: string }).outcome, 'self');
+  assert.deepEqual(h.calls.map((c) => `${c.method} ${c.url}`), ['GET https://api.promapp.com/api/scim/users/7']);
 });
 
 test('setting ownership saves the model as a string, notifications suppressed, and returns the new revision', async () => {

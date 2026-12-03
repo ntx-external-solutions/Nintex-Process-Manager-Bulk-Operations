@@ -109,6 +109,8 @@ test('a 403 stays a refusal of one call, with the tenant\'s words', async () => 
 });
 
 test('a SCIM key the directory refuses is not a dead session', () => {
-  assert.deepEqual(proxyError(new ScimError('bad key', 401)), { status: 400, body: { error: 'bad key' } });
+  // The directory's own status rides along for the results row (W10), with no signedOut.
+  assert.deepEqual(proxyError(new ScimError('bad key', 401)), { status: 400, body: { error: 'bad key', status: 401 } });
+  assert.deepEqual(proxyError(new ScimError('unreachable')), { status: 400, body: { error: 'unreachable' } });
   assert.equal(proxyError(new SyntaxError('x')).status, 500);
 });

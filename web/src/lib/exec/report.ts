@@ -18,7 +18,8 @@
 
 import { toCsv } from '../csv/parse.ts';
 
-export type ObjectType = 'Process' | 'ProcessGroup' | 'Document';
+/** `User` rows come from Bulk User Status (W10), where ObjectID is the SCIM user id. */
+export type ObjectType = 'Process' | 'ProcessGroup' | 'Document' | 'User';
 
 export interface ResultRow {
   objectType: ObjectType;
