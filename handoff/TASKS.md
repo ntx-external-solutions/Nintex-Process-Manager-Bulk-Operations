@@ -20,7 +20,7 @@ Don't run anything against the tenant yourself.
 
 ## W10. Bulk User Status: enable or disable users through SCIM
 
-Status: Ready
+Status: Done (89ae351). Live test R17 not yet run.
 
 Asked for by JB directly (3 Dec), not from a live round. A new area of the app: enable or disable
 users with switches in the user list, or from a CSV of `username,status` where status is `true` or

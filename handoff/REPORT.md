@@ -6,6 +6,103 @@ tests added and assertion count, anything deferred or disputed and why.
 
 ---
 
+## W10. Bulk User Status: enable or disable users through SCIM
+
+Commit `89ae351` on `claude/w10-user-status`, branched from `claude/main` at `8539e2c`. JB asked
+for it directly, so I wrote the W10 entry in `TASKS.md` from that conversation. Cowork, correct it
+if it says more than JB agreed to.
+
+**What changed for the operator.** There's a new home tile and nav entry, Bulk User Status, at
+`/users`:
+
+1. Paste the SCIM key and read the directory.
+2. Confirm it's the right site. The page shows a sample of users and says whether the operator's
+   own account is in the directory. It goes amber if not, since the key may be for another site.
+3. Either flip switches in the list (search, plus an All/Active/Inactive filter, 200 rows at a time)
+   or upload a `username,status` CSV.
+4. Preview, confirm, apply, then download the results file.
+
+The CSV area offers two downloads: a blank template, and every user with their current status.
+Editing the second file is the quickest way to change many users, and unchanged rows skip. The key
+stays in the page's memory for the writes, and leaving the page forgets it.
+
+**How a write works.** `user.setActive` runs entirely on the server:
+
+1. `GET /api/scim/users/{id}`.
+2. If it's the operator disabling their own account, or the user is already in the requested
+   state, it stops there and sends nothing.
+3. `PUT` the user exactly as read, with only `active` changed.
+4. `GET` again. Every top-level attribute other than `active` and `meta` must match the first read.
+   List order doesn't count. Anything that differs is named in the row.
+
+JB confirmed a PUT clears whatever it leaves out, so nothing in the body comes from the browser.
+
+**Functions touched.**
+
+- `web/src/lib/pm/scim.ts`: new `getScimUser`, `setUserActive` and `changedAttributes`, the
+  `SetActiveResult` type, and `ScimResource`.
+- `operations.ts`: new `user.setActive`, which is one user per call and takes the key, a positive
+  integer id and a boolean. It's on `WRITE_OPERATIONS`.
+- `PmContext.operator`: the route fills it from the session's username. The operation refuses to
+  run without it.
+- `proxyError`: a `ScimError` now carries its HTTP status, still with no sign-out.
+- `ObjectType`: gains `User`.
+- New `web/src/lib/users/{csv,plan,run}.ts`, `web/src/app/users/page.tsx`, and
+  `browserUserStatusGateway`.
+
+**Results-file operations (new).** `EnableUser`, `DisableUser`, and `SetUserStatus` (a row whose
+status cell isn't `true` or `false`). On `User` rows, ObjectID is the SCIM user id (blank when the
+username isn't found) and Name is the username. Statuses:
+
+| Status | When |
+|---|---|
+| `Success` | The status changed and nothing else did. |
+| `Skipped` | Already in that state, own account, unknown or ambiguous username, bad status, a username listed with both values, or not reached after the session ended. |
+| `Failed` | The directory refused the write (with its reason and status code), or accepted it and the user still reads as before. |
+| `Unverified` | The read-back failed, or another attribute changed. |
+
+**Tests.** 751 of 751 pass, up 24 from 727.
+
+- `scim.test.ts` (10): the PUT body is the whole read with only `active` changed; already in state
+  and own account send nothing; enabling yourself is allowed; a lost role list is named; reordered
+  roles and a moved `meta` aren't a change; not applied; read-back failure; a refusal carries status
+  and reason; 404 and 401 wording.
+- `operations.test.ts` (3, plus the write list): one id, a boolean, nothing riding along; refused
+  with no operator; goes to the SCIM host and refuses your own account.
+- `proxyError.test.ts`: the status rides along.
+- `users.test.ts` (11): CSV parsing and its refusals, template and current-list round trips, every
+  skip reason in file order, duplicates, switch plans, the preview file, each outcome's row, a run
+  that carries on past a refusal, and a dead session giving every user a row.
+
+`npm run typecheck` and `npm run build` are clean. I added a new driver, `web/dev/drive-users.mjs`,
+and SCIM `GET`/`PUT /api/scim/users/{id}` to the mock, which replaces the user on a PUT like the
+real one. Both a switch run and a CSV run pass against the built app: 4 PUTs, each the whole user
+as read with roles and timezone kept; a licence refusal as `Failed` 400; the operator's switch
+disabled. `drive-ownership` still passes with the larger mock directory. `Tests/Run-AllTests.ps1`
+wasn't run because `pwsh` isn't installed here and no PowerShell changed. `$script:ScriptVersion`
+wasn't bumped either: the script is frozen and this round is web only.
+
+**Deferred, or decided without asking.**
+
+- No journal. A status write is idempotent and is read before it's sent, so rerunning the same file
+  after an interruption skips what already took. Ownership journals because a second save stacks a
+  revision; nothing similar happens here.
+- The PUT body keeps `id`, `schemas` and `meta` as read. RFC 7644 says a server ignores read-only
+  attributes. If Process Manager refuses `meta`, it's a one-line change in `setUserActive`. This is
+  in the R17 notes.
+- Status accepts only `true` and `false`, as JB specified. `yes`, `1` and `active` are skipped with
+  a reason rather than guessed at.
+- Two users at a time (`USER_STATUS_CONCURRENCY`), since each write is three SCIM calls and the
+  rate limits aren't measured.
+- `web/README.md` still says the proxy can write four things. It was out of date before this, and I
+  left it alone.
+
+**Not measured, for Cowork.** Nothing was run live. See W10's "Not measured" and R17 in `TASKS.md`.
+The most important check is that a disable followed by an enable leaves roles, timezone and emails
+as they were.
+
+---
+
 ## F9. Recognise "Approval Required" as pending in a read
 
 Commit `c9fd1aa` on `claude/f9-approval-required`, on top of PR #92 with the S4 branch merged in, so it
