@@ -19,8 +19,12 @@
 /** SCIM's own page size. Sent explicitly so a server-side default cannot surprise us. */
 const PAGE_SIZE = 200;
 
-/** Enough for 20,000 users. A directory larger than that is a conversation, not a retry. */
-const MAX_PAGES = 100;
+/**
+ * Enough for 50,000 users. A customer directory read in December 2026 held 13,867, so the
+ * old cap of 100 pages (20,000) was closer than it looked. Reaching the cap is an error,
+ * not a quiet stop: a directory cut short reads as "unknown user" on every row past it.
+ */
+const MAX_PAGES = 250;
 
 export interface DirectoryUser {
   /** The `championId` the assign endpoints want. */
@@ -99,6 +103,12 @@ function displayNameOf(user: ScimUser, logon: string): string {
 /**
  * Every user in the tenant, paginated.
  *
+ * The walk ends on an empty page and on nothing else. Process Manager's SCIM sets
+ * `totalResults` to the number of rows on the page, not the size of the directory, so
+ * trusting it stopped every read after the first 200 users. A customer's 13,867-user
+ * directory came back as 200, and a user on page 69 was "not found" (December 2026).
+ * Reading to an empty page costs one extra request and does not depend on the count.
+ *
  * Users with no id or no logon are dropped rather than carried as unusable rows: a
  * champion cannot be assigned without an id, and cannot be matched without a logon.
  */
@@ -108,9 +118,9 @@ export async function listDirectoryUsers(options: {
   fetch: typeof fetch;
 }): Promise<DirectoryUser[]> {
   const users: DirectoryUser[] = [];
-  // Resources seen, not users kept. Dropping an unusable row must not stop the count
-  // reaching totalResults, or the walk pages forever over a directory with one in it.
-  let seen = 0;
+  // Every id returned so far, kept or not, to catch a server that ignores startIndex and
+  // hands back the same page each time.
+  const seenIds = new Set<string>();
   let startIndex = 1;
 
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -153,7 +163,16 @@ export async function listDirectoryUsers(options: {
     }
 
     const resources = body.Resources ?? [];
-    seen += resources.length;
+    if (resources.length === 0) return users;
+
+    const ids = resources.map((user) => (typeof user.id === 'string' ? user.id.trim() : '')).filter((id) => id !== '');
+    if (ids.length > 0 && ids.every((id) => seenIds.has(id))) {
+      throw new ScimError(
+        `The user directory returned the same users again at position ${startIndex}, so it ` +
+          `cannot be read to the end. Nothing was planned from a partial list.`,
+      );
+    }
+    ids.forEach((id) => seenIds.add(id));
 
     for (const user of resources) {
       // SCIM ids are strings. `Number(null)` is 0 and `Number('')` is 0, so a missing id
@@ -170,14 +189,13 @@ export async function listDirectoryUsers(options: {
       });
     }
 
-    const total = body.totalResults ?? seen;
-    // An empty page ends the walk whatever the count says — a totalResults that never
-    // agrees with reality would otherwise spin to MAX_PAGES.
-    if (resources.length === 0 || seen >= total) break;
     startIndex += resources.length;
   }
 
-  return users;
+  throw new ScimError(
+    `The user directory has more than ${MAX_PAGES * PAGE_SIZE} users, more than this app ` +
+      `reads. Nothing was planned from a partial list.`,
+  );
 }
 
 export type DirectoryLookup = DirectoryUser | 'ambiguous' | null;

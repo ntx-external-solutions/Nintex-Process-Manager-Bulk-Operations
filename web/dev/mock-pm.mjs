@@ -252,7 +252,12 @@ http.createServer(async (req, res) => {
   if (p === '/oauth2/token') return send(res, 200, { access_token: 'tok', expires_in: 3600 });
   if (p === '/api/scim/users') {
     if (req.headers.authorization !== 'Bearer scim-key') return send(res, 401, { detail: 'bad key' });
-    return send(res, 200, { Resources: scimUsers, totalResults: scimUsers.length });
+    // Paged as Process Manager pages it: startIndex is 1-based, count is capped at 200,
+    // and totalResults is the number of rows on this page, not the directory's size.
+    const start = Math.max(1, Number(url.searchParams.get('startIndex') ?? 1));
+    const count = Math.min(200, Math.max(0, Number(url.searchParams.get('count') ?? 200)));
+    const rows = scimUsers.slice(start - 1, start - 1 + count);
+    return send(res, 200, { Resources: rows, totalResults: rows.length, itemsPerPage: count, startIndex: start });
   }
   // One user, read or replaced. A PUT replaces the whole user, as Process Manager's does,
   // so a body that left out roles would lose them here too.

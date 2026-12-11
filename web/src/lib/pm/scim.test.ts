@@ -32,26 +32,49 @@ function page(users: Array<{ id: string; userName: string }>, totalResults: numb
   } as unknown as Response;
 }
 
-test('every page is read, and the walk ends at totalResults', () => {
-  return (async () => {
-    const requested: string[] = [];
-    const pages = [
-      page([{ id: '1', userName: 'a' }, { id: '2', userName: 'b' }], 3),
-      page([{ id: '3', userName: 'c' }], 3),
-    ];
+function fakeFetch(handler: (startIndex: number) => Response, requested: number[] = []): typeof fetch {
+  return (async (url: string) => {
+    const startIndex = Number(new URL(url).searchParams.get('startIndex'));
+    requested.push(startIndex);
+    return handler(startIndex);
+  }) as unknown as typeof fetch;
+}
 
-    const users = await listDirectoryUsers({
-      baseUrl: 'https://api.promapp.com',
-      apiKey: 'key',
-      fetch: (async (url: string) => {
-        requested.push(new URL(url).searchParams.get('startIndex') ?? '');
-        return pages.shift() ?? page([], 3);
-      }) as unknown as typeof fetch,
-    });
+test('every page is read, and the walk ends on the empty page after the last', async () => {
+  const requested: number[] = [];
+  const pages = [
+    page([{ id: '1', userName: 'a' }, { id: '2', userName: 'b' }], 3),
+    page([{ id: '3', userName: 'c' }], 3),
+  ];
 
-    assert.deepEqual(users.map((u) => u.userId), [1, 2, 3]);
-    assert.deepEqual(requested, ['1', '3']);
-  })();
+  const users = await listDirectoryUsers({
+    baseUrl: 'https://api.promapp.com',
+    apiKey: 'key',
+    fetch: fakeFetch(() => pages.shift() ?? page([], 3), requested),
+  });
+
+  assert.deepEqual(users.map((u) => u.userId), [1, 2, 3]);
+  assert.deepEqual(requested, [1, 3, 4]);
+});
+
+test('a totalResults that only counts the page does not stop the walk after page one', async () => {
+  // Process Manager's SCIM does this: 13,867 users came back as totalResults 200 on every
+  // full page, and the old walk stopped there, so a user on page 69 was "not found".
+  const directory = Array.from({ length: 450 }, (_, i) => ({ id: String(i + 1), userName: `user${i + 1}` }));
+  const requested: number[] = [];
+
+  const users = await listDirectoryUsers({
+    baseUrl: 'https://api.promapp.com',
+    apiKey: 'key',
+    fetch: fakeFetch((startIndex) => {
+      const rows = directory.slice(startIndex - 1, startIndex - 1 + 200);
+      return page(rows, rows.length);
+    }, requested),
+  });
+
+  assert.equal(users.length, 450);
+  assert.equal(users.at(-1)?.logon, 'user450');
+  assert.deepEqual(requested, [1, 201, 401, 451]);
 });
 
 test('an empty page ends the walk even when the count disagrees', async () => {
@@ -59,15 +82,43 @@ test('an empty page ends the walk even when the count disagrees', async () => {
   const users = await listDirectoryUsers({
     baseUrl: 'https://api.promapp.com',
     apiKey: 'key',
-    fetch: (async () => {
+    fetch: fakeFetch(() => {
       calls += 1;
-      // A totalResults that never arrives would otherwise spin to the page cap.
       return page([], 900);
-    }) as unknown as typeof fetch,
+    }),
   });
 
   assert.deepEqual(users, []);
   assert.equal(calls, 1);
+});
+
+test('a server that ignores startIndex is an error, not a directory of one page', async () => {
+  // Without the check this would read the same page to the cap and then fail, or worse,
+  // plan against one page as if it were everyone.
+  let calls = 0;
+  await assert.rejects(
+    listDirectoryUsers({
+      baseUrl: 'https://api.promapp.com',
+      apiKey: 'key',
+      fetch: fakeFetch(() => {
+        calls += 1;
+        return page([{ id: '1', userName: 'a' }, { id: '2', userName: 'b' }], 2);
+      }),
+    }),
+    (error: unknown) => isScimError(error) && /same users again/.test((error as Error).message),
+  );
+  assert.equal(calls, 2);
+});
+
+test('a directory past the page cap is an error, not a list cut short', async () => {
+  await assert.rejects(
+    listDirectoryUsers({
+      baseUrl: 'https://api.promapp.com',
+      apiKey: 'key',
+      fetch: fakeFetch((startIndex) => page([{ id: String(startIndex), userName: `u${startIndex}` }], 1)),
+    }),
+    (error: unknown) => isScimError(error) && /more than \d+ users/.test((error as Error).message),
+  );
 });
 
 test('a rejected key is a ScimError, not something that reads as a dead session', async () => {
@@ -84,11 +135,14 @@ test('a rejected key is a ScimError, not something that reads as a dead session'
 });
 
 test('users with no id or no logon are dropped rather than carried as unusable', async () => {
+  let calls = 0;
   const users = await listDirectoryUsers({
     baseUrl: 'https://api.promapp.com',
     apiKey: 'key',
     fetch: (async () =>
-      ({
+      calls++ > 0
+        ? page([], 0)
+        : ({
         ok: true,
         status: 200,
         json: async () => ({
