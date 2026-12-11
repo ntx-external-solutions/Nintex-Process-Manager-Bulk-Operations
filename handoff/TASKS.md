@@ -18,6 +18,16 @@ Don't run anything against the tenant yourself.
 
 ---
 
+## F10. Read the whole SCIM directory, not just its first page
+
+Status: Done (bb4cfbc). Deployed to `bulk.ntx-poc.com` the same day. Live check R18 not yet run.
+
+Found by JB with a customer on 11 Dec, not in a live round. Bulk User Status reported a username
+as not found, but a SCIM filter in Postman returned it. The directory read stopped after 200
+users, because Process Manager's SCIM sets `totalResults` to the number of rows on the page. The
+read now ends on an empty page. Bulk Update Ownership's champion lookup uses the same read, so it
+was affected too. Details in `REPORT.md`.
+
 ## W10. Bulk User Status: enable or disable users through SCIM
 
 Status: Done (89ae351). Live test R17 not yet run.
