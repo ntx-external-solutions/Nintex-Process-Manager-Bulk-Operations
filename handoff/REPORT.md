@@ -6,6 +6,91 @@ tests added and assertion count, anything deferred or disputed and why.
 
 ---
 
+## F10. Read the whole SCIM directory, not just its first page
+
+Commit `bb4cfbc`, pushed by JB straight to `claude/main`, so there was no PR. Coolify deployed
+it to `bulk.ntx-poc.com` automatically: the build finished at 17:12 UTC on 11 Dec. This entry
+and the F10 entry in `TASKS.md` follow on their own branch. JB asked for the fix directly, so
+Cowork, correct the task entry if it says more than JB agreed to.
+
+**The defect.** A customer testing Bulk User Status got "not found" for a username that a SCIM
+`filter=userName eq "…"` query in Postman returned. Their directory has 13,867 users over 70
+pages of 200, and that user was on page 69. `listDirectoryUsers` stopped once it had seen
+`totalResults` users, and Process Manager's SCIM sets `totalResults` to the number of rows *on
+the page*:
+
+| Request | `totalResults` | Rows |
+|---|---|---|
+| `startIndex=1&count=200` | 200 | 200 |
+| `startIndex=13801&count=200` (last page) | 67 | 67 |
+| `startIndex=13868&count=200` (past the end) | 0 | 0 |
+| `count=1000` | 200 | 200 (capped) |
+| `count=10` | 10 | 10 |
+
+So every read stopped after the first 200 users. That affected both features that read the
+directory:
+
+- Bulk User Status: anyone past user 200 was an unknown username.
+- Bulk Update Ownership: a champion past user 200 could not be resolved.
+
+The demo tenant is too small to show it, and the W10 tests and the mock both used a real total.
+
+**What changed for the operator.** The directory read now gets every user. On that customer's
+tenant it takes about 75 seconds: 70 requests one after another, about a second each. Four
+requests at a time only brought it to 50 seconds, so the read stays sequential. A read that
+cannot finish is now an error rather than a quietly partial list.
+
+**Functions touched.**
+
+- `web/src/lib/pm/scim.ts`, `listDirectoryUsers`:
+  - The walk ends on an empty page and nothing else. `totalResults` is no longer read.
+  - A page whose ids were all seen before raises `ScimError` ("returned the same users
+    again"), for a server that ignores `startIndex`.
+  - `MAX_PAGES` goes from 100 to 250 (50,000 users). Reaching it raises `ScimError` instead of
+    returning what it had.
+- `web/dev/mock-pm.mjs`: `GET /api/scim/users` honours `startIndex` and `count` (capped at 200)
+  and reports `totalResults` per page, as the real API does. Before, it returned every user on
+  every call, which the new repeat check would refuse.
+
+**Results-file operations.** None new or renamed.
+
+**Tests.** `npm test` in `web/`: 754 tests, 754 pass, up from 751. In `pm/scim.test.ts`:
+
+- New: a per-page `totalResults` across 450 users reads all 450, asking for startIndex 1, 201,
+  401 and 451.
+- New: a server returning the same page twice is a `ScimError`.
+- New: going past the page cap is a `ScimError`.
+- Changed: the existing walk test now expects the extra empty-page request.
+- Changed: the dropped-rows test's fake now returns an empty second page.
+
+`npm run typecheck` is clean.
+
+**Live calls, against CLAUDE.md.** With JB's go-ahead and a SCIM key JB supplied for the
+purpose, I made read-only `GET /api/scim/users` calls to the customer's tenant to find the
+cause, time the walk and confirm the fix. I made no writes. The output I printed was counts,
+paging fields, and the one user's id and active flag, none of which is in this repo. With the
+fix, the read returned 13,867 users and resolved the user. JB was advised to rotate the key.
+
+**For Cowork (R18).**
+
+- Read the directory on the demo tenant through Bulk User Status and Bulk Update Ownership and
+  check the user count matches the tenant. The demo tenant is likely under 200 users, so this
+  only shows the single-page case still works.
+- The many-page case has only been seen on the customer's tenant, and only through the library
+  function, not the deployed page.
+
+**Deferred.**
+
+- **Speed.** At about a second a page, a directory of roughly 25,000 users or more would take
+  longer than a typical proxy limit, such as Cloudflare's 100 seconds, if one sits in front of
+  Coolify. The proper fix is to resolve only the CSV's usernames with `filter=userName eq`, but
+  the switch list on Bulk User Status still needs the full directory. Not done; worth a task if a
+  bigger customer turns up.
+- `scim.ts` and `mock-pm.mjs` weren't Prettier-clean before this change and still aren't. I
+  didn't reformat them in a fix commit.
+
+---
+
 ## W10. Bulk User Status: enable or disable users through SCIM
 
 Commit `89ae351` on `claude/w10-user-status`, branched from `claude/main` at `8539e2c`. JB asked
